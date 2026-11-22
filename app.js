@@ -2299,10 +2299,3 @@ window.handleSignOut = handleSignOut;
 window.triggerManualSync = triggerManualSync;
 window.triggerDataExport = triggerDataExport;
 window.handleFileImport = handleFileImport;
-
-// On startup on any device: if user is not authenticated, prompt sign-in / registration
-setTimeout(() => {
-  if (!window.FirebaseCloud || !window.FirebaseCloud.user) {
-    openSettingsModal('account');
-  }
-}, 60);

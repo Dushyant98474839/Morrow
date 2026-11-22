@@ -56,6 +56,17 @@
       authInstance = firebase.auth();
       dbInstance = firebase.firestore();
 
+      // Enforce persistent local JWT session tokens across browser reloads
+      const localPersistence = (firebase.auth.Auth && firebase.auth.Auth.Persistence && firebase.auth.Auth.Persistence.LOCAL) || 'local';
+      if (typeof authInstance.setPersistence === 'function') {
+        authInstance.setPersistence(localPersistence).catch(err => {
+          console.warn('Persistence setting error:', err);
+        });
+      }
+
+      // Show gentle restoring overlay while Firebase Auth validates stored JWT
+      showLoading(true, 'Connecting to your sanctuary...');
+
       authInstance.onAuthStateChanged(handleAuthStateChanged);
       setupNetworkListeners();
       return true;
@@ -218,13 +229,19 @@
 
   // --- Auth & Realtime Subscription ---
 
+  let initialAuthResolved = false;
+
   function handleAuthStateChanged(user) {
     currentUser = user;
+    initialAuthResolved = true;
     updateAuthUI(user);
 
     if (user) {
       showLoading(true, 'Connecting to your sanctuary...');
       subscribeToUserFirestore(user.uid);
+      if (typeof window.closeSettingsModal === 'function') {
+        window.closeSettingsModal(true);
+      }
     } else {
       if (unsubscribeSnapshot) {
         unsubscribeSnapshot();
@@ -242,6 +259,17 @@
       };
       if (typeof window.onFirestoreSignOut === 'function') {
         window.onFirestoreSignOut();
+      }
+
+      // Prompt login only when user is genuinely unauthenticated (no valid session)
+      if (typeof window.openSettingsModal === 'function') {
+        window.openSettingsModal('account');
+      } else {
+        setTimeout(() => {
+          if (!currentUser && typeof window.openSettingsModal === 'function') {
+            window.openSettingsModal('account');
+          }
+        }, 120);
       }
     }
   }
@@ -419,12 +447,6 @@
       // Auto close the auth gate on successful login
       if (typeof window.closeSettingsModal === 'function') {
         window.closeSettingsModal(true);
-      } else {
-        setTimeout(() => {
-          if (typeof window.closeSettingsModal === 'function') {
-            window.closeSettingsModal(true);
-          }
-        }, 80);
       }
     } else {
       if (avatarChar) avatarChar.textContent = '👤';
@@ -438,17 +460,6 @@
 
       if (authLoggedInView) authLoggedInView.style.display = 'none';
       if (authLoggedOutView) authLoggedOutView.style.display = 'block';
-
-      // Auto open modal on startup if unauthenticated
-      if (typeof window.openSettingsModal === 'function') {
-        window.openSettingsModal('account');
-      } else {
-        setTimeout(() => {
-          if (typeof window.openSettingsModal === 'function') {
-            window.openSettingsModal('account');
-          }
-        }, 80);
-      }
     }
   }
 
