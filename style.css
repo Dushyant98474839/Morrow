@@ -29,6 +29,12 @@ main{padding:10px 20px 94px;flex:1;overflow:auto}
 .topic-name{font:500 18px 'Fraunces',serif;flex:1}
 .topic-sub{display:block;font:400 11px 'DM Sans',sans-serif;color:var(--muted);margin-top:3px}
 .chev{color:#aaa99d;font-size:18px}
+.due-day-group{padding:2px 0}
+.due-day-group + .due-day-group{margin-top:4px;padding-top:6px;border-top:1px solid var(--line)}
+.due-day-header{display:flex;align-items:center;justify-content:space-between;padding:10px 2px 4px;font:700 10.5px 'DM Sans',sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.due-day-header.is-today{color:var(--sage-dark)}
+.due-day-count{font-size:10px;font-weight:600;padding:1px 7px;border-radius:999px;background:#f2ede1;color:var(--muted)}
+.due-day-header.is-today .due-day-count{background:var(--sage-pale);color:var(--sage-dark)}
 .bottom{position:absolute;bottom:0;left:0;right:0;height:76px;background:rgba(255,253,247,.92);backdrop-filter:blur(12px);border-top:1px solid var(--line);display:flex;justify-content:space-around;align-items:center}
 .nav{position:relative;border:0;background:transparent;color:#99998d;font-size:21px;cursor:pointer;padding:10px 22px;border-radius:14px}
 .nav.active{color:var(--sage-dark);background:var(--sage-pale)}

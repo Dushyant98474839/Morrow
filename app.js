@@ -883,6 +883,51 @@ function save(){
  // Direct operations (FirebaseCloud.addTopic, updateTopic, rateTopic, etc.)
  // persist directly to Firestore without localStorage.
 }
+function dayStartOf(ts){
+ const d=new Date(ts||Date.now());
+ d.setHours(0,0,0,0);
+ return d.getTime();
+}
+function getDueDayOffset(t, todayTs=todayStart()){
+ return Math.round((todayTs - dayStartOf(t.dueAt)) / DAY);
+}
+function getDueTopicsSorted(){
+ const todayTs=todayStart();
+ return topics
+  .filter(t=>!t.done && !t.graduated && !t.paused && dayStartOf(t.dueAt)<=todayTs)
+  .sort((a,b)=>{
+   const dayA=dayStartOf(a.dueAt);
+   const dayB=dayStartOf(b.dueAt);
+   if(dayB!==dayA) return dayB - dayA;
+   return (b.id||0) - (a.id||0);
+  });
+}
+function renderDueTopicsByDay(due){
+ if(!due.length) return '<div class="empty">All caught up.<br>Enjoy the quiet.</div>';
+ const todayTs=todayStart();
+ const groups={today:[],yesterday:[],before:[]};
+ due.forEach(t=>{
+  const offset=getDueDayOffset(t, todayTs);
+  if(offset<=0) groups.today.push(t);
+  else if(offset===1) groups.yesterday.push(t);
+  else groups.before.push(t);
+ });
+ const sections=[
+  {key:'today',label:'Today',items:groups.today,isToday:true},
+  {key:'yesterday',label:'Yesterday',items:groups.yesterday,isToday:false},
+  {key:'before',label:'Before that',items:groups.before,isToday:false}
+ ].filter(s=>s.items.length>0);
+
+ return sections.map(s=>`
+  <div class="due-day-group" data-day-group="${s.key}">
+   <div class="due-day-header ${s.isToday?'is-today':''}">
+    <span>${s.label}</span>
+    <span class="due-day-count">${s.items.length}</span>
+   </div>
+   ${s.items.map(t=>row(t)).join('')}
+  </div>
+ `).join('');
+}
 function dueState(t){
  const days=Math.floor((todayStart()-new Date(t.dueAt).setHours(0,0,0,0))/DAY);
  if(t.done || t.graduated)return 'done';
@@ -892,10 +937,10 @@ function dueState(t){
  return 'fresh';
 }
 function render(){
- const due=topics.filter(t=>!t.done && !t.graduated && !t.paused && t.dueAt<=Date.now());
+ const due=getDueTopicsSorted();
  document.getElementById('dueCount').textContent=due.length;
  document.getElementById('timeEstimate').textContent=due.length?`about ${Math.max(5,due.length*7)} min`:'A gentle little list';
- document.getElementById('topicList').innerHTML=due.length?due.map(t=>row(t)).join(''):'<div class="empty">All caught up.<br>Enjoy the quiet.</div>';
+ document.getElementById('topicList').innerHTML=renderDueTopicsByDay(due);
  document.getElementById('allTopics').innerHTML=renderLibrary();
  document.getElementById('totalStat').textContent=topics.length;
  document.getElementById('doneStat').textContent=completed;
@@ -1080,8 +1125,10 @@ function renderGarden(){
 
 function row(t,all=false){
  const state=dueState(t);
+ const offset=getDueDayOffset(t);
+ const ageLabel=offset>=2?` · ${offset}d ago`:'';
  const suffix=t.graduated?' · graduated':t.paused?' · on hold':t.done?' · revisited':state==='dead'?' · withered':state==='wilted'?' · waiting for you':'';
- return `<button class="topic" onclick="openTopic(${t.id})"><span class="dot ${t.graduated?'gold':t.paused?'blue':state==='dead'?'clay':t.tone||''}"></span><span class="topic-name">${escapeHtml(t.name)}<span class="topic-sub">${escapeHtml(t.subject)}${suffix}</span></span><span class="chev">›</span></button>`
+ return `<button class="topic" onclick="openTopic(${t.id})"><span class="dot ${t.graduated?'gold':t.paused?'blue':state==='dead'?'clay':t.tone||''}"></span><span class="topic-name">${escapeHtml(t.name)}<span class="topic-sub">${escapeHtml(t.subject)}${ageLabel}${suffix}</span></span><span class="chev">›</span></button>`
 }
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function currentViewId(){
@@ -1165,7 +1212,7 @@ function openTopic(id,push=true){currentId=id;let t=topics.find(x=>x.id===id);if
   gradBox.style.display=((t.evergreenRevs||0)>=2 && !isGrad)?'block':'none';
  }
 }
-function startReview(){let t=topics.find(x=>!t.done && !t.graduated && !t.paused && x.dueAt<=Date.now());if(t)openTopic(t.id);else toast('Nothing waiting today ✿')}
+function startReview(){const t=getDueTopicsSorted()[0];if(t)openTopic(t.id);else toast('Nothing waiting today ✿')}
 function rateTopic(kind){
  if(!checkOnlineForMutation('record revision')) return;
  let t=topics.find(x=>x.id===currentId);if(!t)return;
