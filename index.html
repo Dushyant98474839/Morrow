@@ -395,9 +395,26 @@
   </header>
   <main>
     <section class="view active" id="today">
+      <div class="gentle-banner away-banner" id="awayShiftBanner" style="display:none">
+        <div class="gentle-banner-text">
+          <strong id="awayShiftTitle">Welcome back</strong>
+          <span id="awayShiftSub">Shift pending schedules forward for your time away?</span>
+        </div>
+        <div class="gentle-banner-actions">
+          <button type="button" class="gentle-btn-secondary" onclick="dismissAwayBanner()">Keep as is</button>
+          <button type="button" class="gentle-btn-primary" id="awayShiftActionBtn" onclick="applyAwayScheduleShift()">Shift +2d</button>
+        </div>
+      </div>
       <div class="summary">
         <div><div class="count" id="dueCount">5</div><div class="count-label">to revisit</div></div>
         <button class="play" aria-label="Start revising" onclick="startReview()">▶</button>
+      </div>
+      <div class="gentle-banner relief-banner" id="backlogReliefCard" style="display:none">
+        <div class="gentle-banner-text">
+          <strong id="backlogReliefTitle">Ease back in</strong>
+          <span id="backlogReliefSub">Overdue topics waiting</span>
+        </div>
+        <button type="button" class="gentle-btn-primary" id="backlogReliefBtn" onclick="spreadOverdueTopics()">Spread across 5 days</button>
       </div>
       <div class="section-head"><span id="todaySectionLabel">Up next</span><small id="timeEstimate">A gentle little list</small></div>
       <div class="list" id="topicList"></div>

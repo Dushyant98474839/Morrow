@@ -883,6 +883,8 @@ function save(){
  // Direct operations (FirebaseCloud.addTopic, updateTopic, rateTopic, etc.)
  // persist directly to Firestore without localStorage.
 }
+const MAX_HOMEPAGE_TOPICS = 8;
+
 function dayStartOf(ts){
  const d=new Date(ts||Date.now());
  d.setHours(0,0,0,0);
@@ -902,11 +904,11 @@ function getDueTopicsSorted(){
    return (b.id||0) - (a.id||0);
   });
 }
-function renderDueTopicsByDay(due){
- if(!due.length) return '<div class="empty">All caught up.<br>Enjoy the quiet.</div>';
+function renderDueTopicsByDay(visibleDue, totalDueCount = visibleDue.length){
+ if(!visibleDue.length) return '<div class="empty">All caught up.<br>Enjoy the quiet.</div>';
  const todayTs=todayStart();
  const groups={today:[],yesterday:[],before:[]};
- due.forEach(t=>{
+ visibleDue.forEach(t=>{
   const offset=getDueDayOffset(t, todayTs);
   if(offset<=0) groups.today.push(t);
   else if(offset===1) groups.yesterday.push(t);
@@ -918,6 +920,11 @@ function renderDueTopicsByDay(due){
   {key:'before',label:'Before that',items:groups.before,isToday:false}
  ].filter(s=>s.items.length>0);
 
+ const hiddenCount=Math.max(0, totalDueCount - visibleDue.length);
+ const overflowHtml=hiddenCount>0
+  ? `<div class="due-overflow-note">${hiddenCount} more topic${hiddenCount===1?'':'s'} waiting quietly · finish these ${visibleDue.length} first ✿</div>`
+  : '';
+
  return sections.map(s=>`
   <div class="due-day-group" data-day-group="${s.key}">
    <div class="due-day-header ${s.isToday?'is-today':''}">
@@ -926,8 +933,162 @@ function renderDueTopicsByDay(due){
    </div>
    ${s.items.map(t=>row(t)).join('')}
   </div>
- `).join('');
+ `).join('') + overflowHtml;
 }
+
+function getSpreadDaysCount(overdueCount){
+ return Math.min(7, Math.max(2, Math.ceil(overdueCount / 4)));
+}
+
+function updateBacklogReliefUI(allDue){
+ const card=document.getElementById('backlogReliefCard');
+ if(!card) return;
+ const overdue=allDue.filter(t=>getDueDayOffset(t)>=1);
+ const showRelief=overdue.length>=6 || (allDue.length>MAX_HOMEPAGE_TOPICS && overdue.length>=3);
+ if(!showRelief){
+  card.style.display='none';
+  return;
+ }
+ const days=getSpreadDaysCount(overdue.length);
+ const titleEl=document.getElementById('backlogReliefTitle');
+ const subEl=document.getElementById('backlogReliefSub');
+ const btnEl=document.getElementById('backlogReliefBtn');
+ if(titleEl) titleEl.textContent='Ease back in';
+ if(subEl) subEl.textContent=`${overdue.length} overdue topic${overdue.length===1?'':'s'} piling up`;
+ if(btnEl) btnEl.textContent=`Spread across ${days} days`;
+ card.style.display='flex';
+}
+
+function getPendingAwayDays(){
+ const cloud=window.FirebaseCloud && window.FirebaseCloud.workspace;
+ const lastActive=cloud && cloud.lastActiveDate;
+ if(!lastActive) return 0;
+ const todayTs=todayStart();
+ const daysAway=Math.round((todayTs - dayStartOf(lastActive)) / DAY);
+ return daysAway >= 2 ? daysAway : 0;
+}
+
+function updateAwayShiftBanner(allDue){
+ const banner=document.getElementById('awayShiftBanner');
+ if(!banner) return;
+ const daysAway=getPendingAwayDays();
+ const hasActiveSchedule=topics.some(t=>!t.done && !t.graduated && !t.paused);
+ if(daysAway < 2 || !hasActiveSchedule){
+  banner.style.display='none';
+  return;
+ }
+ const titleEl=document.getElementById('awayShiftTitle');
+ const subEl=document.getElementById('awayShiftSub');
+ const btnEl=document.getElementById('awayShiftActionBtn');
+ if(titleEl) titleEl.textContent=`Welcome back · Away for ${daysAway} days`;
+ if(subEl) subEl.textContent=`Freeze your schedule so you're not overloaded today.`;
+ if(btnEl) btnEl.textContent=`Shift +${daysAway}d`;
+ banner.style.display='flex';
+}
+
+async function applyAwayScheduleShift(){
+ if(!checkOnlineForMutation('shift schedule')) return;
+ const daysAway=getPendingAwayDays();
+ if(daysAway < 2) return;
+ const shiftMs=daysAway * DAY;
+ topics=topics.map(t=>{
+  if(t.done || t.graduated || t.paused || !t.dueAt) return t;
+  return { ...t, dueAt: t.dueAt + shiftMs };
+ });
+ if(window.FirebaseCloud && window.FirebaseCloud.workspace){
+  window.FirebaseCloud.workspace.lastActiveDate=todayStart();
+ }
+ if(window.FirebaseCloud && window.FirebaseCloud.shiftAllSchedules){
+  try {
+   await window.FirebaseCloud.shiftAllSchedules(daysAway);
+  } catch(err){
+   console.error('Failed to shift schedules:', err);
+  }
+ }
+ render();
+ toast(`🌿 Paused ${daysAway} day${daysAway===1?'':'s'} · schedules shifted gently`);
+}
+
+async function dismissAwayBanner(){
+ if(!checkOnlineForMutation('update visit date')) return;
+ if(window.FirebaseCloud && window.FirebaseCloud.workspace){
+  window.FirebaseCloud.workspace.lastActiveDate=todayStart();
+ }
+ if(window.FirebaseCloud && window.FirebaseCloud.acknowledgeActiveDate){
+  try {
+   await window.FirebaseCloud.acknowledgeActiveDate();
+  } catch(err){
+   console.error('Failed to dismiss away banner:', err);
+  }
+ }
+ render();
+}
+
+async function spreadOverdueTopics(){
+ if(!checkOnlineForMutation('spread backlog')) return;
+ const allDue=getDueTopicsSorted();
+ const overdue=allDue.filter(t=>getDueDayOffset(t)>=1);
+ if(!overdue.length) return;
+
+ const todayTs=todayStart();
+ const spreadDays=getSpreadDaysCount(overdue.length);
+ const todayCount=allDue.filter(t=>getDueDayOffset(t)<=0).length;
+
+ // Track existing scheduled load per upcoming day offset so we balance smoothly
+ const dayLoad={};
+ topics.forEach(t=>{
+  if(t.done || t.graduated || t.paused) return;
+  const offset=Math.round((dayStartOf(t.dueAt) - todayTs) / DAY);
+  if(offset >= 0 && offset <= 14){
+   dayLoad[offset]=(dayLoad[offset]||0) + 1;
+  }
+ });
+
+ // Keep Today under 5 if filling Today, otherwise start distributing from Tomorrow
+ let startOffset = todayCount < 5 ? 0 : 1;
+ const perDayTarget = Math.min(MAX_HOMEPAGE_TOPICS, Math.max(4, Math.ceil(overdue.length / spreadDays)));
+ const newDueById = new Map();
+
+ let cursorOffset = startOffset;
+ const maxOffset = startOffset + spreadDays - 1;
+ overdue.forEach((t, idx)=>{
+  let placed = false;
+  for(let tries=0; tries<spreadDays; tries++){
+   const candidate = startOffset + ((cursorOffset - startOffset + tries) % spreadDays);
+   const load = dayLoad[candidate] || 0;
+   if(load < perDayTarget){
+    dayLoad[candidate] = load + 1;
+    newDueById.set(t.id, todayTs + candidate * DAY);
+    cursorOffset = candidate + 1;
+    placed = true;
+    break;
+   }
+  }
+  if(!placed){
+   const fallbackOffset = startOffset + (idx % spreadDays);
+   dayLoad[fallbackOffset] = (dayLoad[fallbackOffset] || 0) + 1;
+   newDueById.set(t.id, todayTs + fallbackOffset * DAY);
+   if(cursorOffset > maxOffset) cursorOffset = startOffset;
+  }
+ });
+
+ topics = topics.map(t => {
+  if(!newDueById.has(t.id)) return t;
+  return { ...t, dueAt: newDueById.get(t.id), done: false };
+ });
+
+ if(window.FirebaseCloud && window.FirebaseCloud.replaceMissionTopics){
+  try {
+   await window.FirebaseCloud.replaceMissionTopics(activeMissionId, topics);
+  } catch(err){
+   console.error('Failed to spread backlog:', err);
+  }
+ }
+
+ render();
+ toast(`🌿 Spread ${overdue.length} topics gently across ${spreadDays} days`);
+}
+
 function dueState(t){
  const days=Math.floor((todayStart()-new Date(t.dueAt).setHours(0,0,0,0))/DAY);
  if(t.done || t.graduated)return 'done';
@@ -937,10 +1098,17 @@ function dueState(t){
  return 'fresh';
 }
 function render(){
- const due=getDueTopicsSorted();
- document.getElementById('dueCount').textContent=due.length;
- document.getElementById('timeEstimate').textContent=due.length?`about ${Math.max(5,due.length*7)} min`:'A gentle little list';
- document.getElementById('topicList').innerHTML=renderDueTopicsByDay(due);
+ const allDue=getDueTopicsSorted();
+ const visibleDue=allDue.slice(0, MAX_HOMEPAGE_TOPICS);
+ document.getElementById('dueCount').textContent=allDue.length;
+ if(allDue.length > MAX_HOMEPAGE_TOPICS){
+  document.getElementById('timeEstimate').textContent=`top ${visibleDue.length} of ${allDue.length} shown`;
+ }else{
+  document.getElementById('timeEstimate').textContent=allDue.length?`about ${Math.max(5,allDue.length*7)} min`:'A gentle little list';
+ }
+ document.getElementById('topicList').innerHTML=renderDueTopicsByDay(visibleDue, allDue.length);
+ updateAwayShiftBanner(allDue);
+ updateBacklogReliefUI(allDue);
  document.getElementById('allTopics').innerHTML=renderLibrary();
  document.getElementById('totalStat').textContent=topics.length;
  document.getElementById('doneStat').textContent=completed;
@@ -2346,3 +2514,6 @@ window.handleSignOut = handleSignOut;
 window.triggerManualSync = triggerManualSync;
 window.triggerDataExport = triggerDataExport;
 window.handleFileImport = handleFileImport;
+window.spreadOverdueTopics = spreadOverdueTopics;
+window.applyAwayScheduleShift = applyAwayScheduleShift;
+window.dismissAwayBanner = dismissAwayBanner;

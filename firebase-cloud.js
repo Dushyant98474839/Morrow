@@ -29,8 +29,15 @@
     activeMissionId: 'upsc',
     topicsByMission: {},
     doneByMission: {},
-    reminders: null
+    reminders: null,
+    lastActiveDate: null
   };
+
+  function getLocalTodayStart() {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  }
 
   function isConfigValid(cfg) {
     return !!(cfg && cfg.apiKey && !cfg.apiKey.includes('YOUR_') && cfg.projectId && !cfg.projectId.includes('YOUR_'));
@@ -122,7 +129,7 @@
       addBtn.style.opacity = enabled ? '1' : '0.45';
       addBtn.style.cursor = enabled ? 'pointer' : 'not-allowed';
     }
-    const rateBtns = document.querySelectorAll('.ratings .rate');
+    const rateBtns = document.querySelectorAll('.ratings .rate, .gentle-btn-primary, .gentle-btn-secondary');
     rateBtns.forEach(b => {
       b.disabled = !enabled;
       b.style.opacity = enabled ? '1' : '0.45';
@@ -255,7 +262,8 @@
         activeMissionId: 'upsc',
         topicsByMission: {},
         doneByMission: {},
-        reminders: null
+        reminders: null,
+        lastActiveDate: null
       };
       if (typeof window.onFirestoreSignOut === 'function') {
         window.onFirestoreSignOut();
@@ -304,12 +312,29 @@
 
       // Existing user: receive data directly from Firestore
       const data = doc.data();
+      const todayTs = getLocalTodayStart();
+      let resolvedLastActive = data.lastActiveDate || null;
+
+      if (!resolvedLastActive) {
+        resolvedLastActive = todayTs;
+        docRef.set({ lastActiveDate: todayTs }, { merge: true }).catch(() => {});
+      } else {
+        const lastDayDate = new Date(resolvedLastActive);
+        lastDayDate.setHours(0, 0, 0, 0);
+        const daysAway = Math.round((todayTs - lastDayDate.getTime()) / (24 * 60 * 60 * 1000));
+        if (daysAway === 1) {
+          resolvedLastActive = todayTs;
+          docRef.set({ lastActiveDate: todayTs }, { merge: true }).catch(() => {});
+        }
+      }
+
       cloudWorkspace = {
         missions: data.missions || [],
         activeMissionId: data.activeMissionId || 'upsc',
         topicsByMission: data.topicsByMission || {},
         doneByMission: data.doneByMission || {},
-        reminders: data.reminders || null
+        reminders: data.reminders || null,
+        lastActiveDate: resolvedLastActive
       };
 
       showLoading(false);
@@ -371,6 +396,7 @@
         nightEnabled: true,
         nightTime: '21:30'
       },
+      lastActiveDate: todayTs,
       createdAt: firebase.firestore.FieldValue.serverTimestamp(),
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     };
@@ -391,10 +417,14 @@
     setSavingStatus('saving');
     try {
       const docRef = getWorkspaceDocRef(currentUser.uid);
-      await docRef.set({
+      const payloadWithMeta = {
         ...updatePayload,
         updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-      }, { merge: true });
+      };
+      if (!Object.prototype.hasOwnProperty.call(updatePayload, 'lastActiveDate')) {
+        payloadWithMeta.lastActiveDate = getLocalTodayStart();
+      }
+      await docRef.set(payloadWithMeta, { merge: true });
 
       setSavingStatus('saved');
     } catch (err) {
@@ -672,6 +702,33 @@
 
     saveReminders: async (remindersSettings) => {
       await directFirestoreUpdate({ reminders: remindersSettings });
+    },
+
+    replaceMissionTopics: async (missionId, topicsList) => {
+      const updatedTopics = { ...cloudWorkspace.topicsByMission, [missionId]: topicsList };
+      await directFirestoreUpdate({
+        topicsByMission: updatedTopics,
+        lastActiveDate: getLocalTodayStart()
+      });
+    },
+
+    shiftAllSchedules: async (daysToShift) => {
+      const shiftMs = daysToShift * 24 * 60 * 60 * 1000;
+      const updatedTopicsByMission = {};
+      Object.entries(cloudWorkspace.topicsByMission || {}).forEach(([mId, list]) => {
+        updatedTopicsByMission[mId] = (list || []).map(t => {
+          if (t.done || t.graduated || t.paused || !t.dueAt) return t;
+          return { ...t, dueAt: t.dueAt + shiftMs };
+        });
+      });
+      await directFirestoreUpdate({
+        topicsByMission: updatedTopicsByMission,
+        lastActiveDate: getLocalTodayStart()
+      });
+    },
+
+    acknowledgeActiveDate: async () => {
+      await directFirestoreUpdate({ lastActiveDate: getLocalTodayStart() });
     },
 
     exportData: () => {
